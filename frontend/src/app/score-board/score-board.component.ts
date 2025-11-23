@@ -1,6 +1,5 @@
-import { Component, NgZone, type OnDestroy, type OnInit, inject } from '@angular/core'
+import { Component, inject, NgZone, type OnInit } from '@angular/core'
 import { ActivatedRoute, Router } from '@angular/router'
-import { DomSanitizer } from '@angular/platform-browser'
 import { MatDialog } from '@angular/material/dialog'
 import { type Subscription, combineLatest, firstValueFrom } from 'rxjs'
 
@@ -44,11 +43,10 @@ interface CodeChallengeSolvedWebsocket {
   styleUrls: ['./score-board.component.scss'],
   imports: [HackingChallengeProgressScoreCardComponent, CodingChallengeProgressScoreCardComponent, DifficultyOverviewScoreCardComponent, FilterSettingsComponent, MatProgressSpinner, ChallengesUnavailableWarningComponent, TutorialModeWarningComponent, ChallengeCardComponent, NgClass, TranslateModule]
 })
-export class ScoreBoardComponent implements OnInit, OnDestroy {
+export class ScoreBoardComponent implements OnInit {
   private readonly challengeService = inject(ChallengeService);
   private readonly hintService = inject(HintService);
   private readonly configurationService = inject(ConfigurationService);
-  private readonly sanitizer = inject(DomSanitizer);
   private readonly ngZone = inject(NgZone);
   private readonly io = inject(SocketIoService);
   private readonly dialog = inject(MatDialog);
@@ -81,7 +79,7 @@ export class ScoreBoardComponent implements OnInit, OnDestroy {
           hintsAvailable: hints.filter((hint) => hint.ChallengeId === challenge.id).length,
           tagList: challenge.tags ? challenge.tags.split(',').map((tag) => tag.trim()) : [],
           originalDescription: challenge.description as string,
-          description: this.sanitizer.bypassSecurityTrustHtml(challenge.description as string)
+          description: challenge.description as string
         }
       })
 
@@ -182,15 +180,15 @@ export class ScoreBoardComponent implements OnInit, OnDestroy {
       disableClose: true,
       data: {
         key: challengeKey,
-        name: challenge.name,
-        codingChallengeStatus: challenge.codingChallengeStatus
+        name: challenge?.name,
+        codingChallengeStatus: challenge?.codingChallengeStatus
       }
     })
   }
 
   async repeatChallengeNotification (challengeKey: string) {
     const challenge = this.allChallenges.find((challenge) => challenge.key === challengeKey)
-    await firstValueFrom(this.challengeService.repeatNotification(encodeURIComponent(challenge.name)))
+    await firstValueFrom(this.challengeService.repeatNotification(encodeURIComponent(challenge?.name ?? '')))
   }
 
   unlockHint (hintId: number) {

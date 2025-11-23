@@ -32,6 +32,8 @@ InferCreationAttributes<User>
   declare profileImage: CreationOptional<string>
   declare totpSecret: CreationOptional<string>
   declare isActive: CreationOptional<boolean>
+  declare failedLoginAttempts: CreationOptional<number>
+  declare lockedUntil: CreationOptional<Date>
 }
 
 const UserModelInit = (sequelize: Sequelize) => { // vuln-code-snippet start weakPasswordChallenge
@@ -73,8 +75,14 @@ const UserModelInit = (sequelize: Sequelize) => { // vuln-code-snippet start wea
       }, // vuln-code-snippet hide-end
       password: {
         type: DataTypes.STRING,
-        set (clearTextPassword: string) {
-          this.setDataValue('password', security.hash(clearTextPassword)) // vuln-code-snippet vuln-line weakPasswordChallenge
+        validate: {
+          len: [8, 64],
+          async isNotPwned(value: string) {
+            const pwned = await security.checkPasswordPwned(value)
+            if (pwned) {
+              throw new Error('Password has been found in data breaches')
+            }
+          }
         }
       }, // vuln-code-snippet end weakPasswordChallenge
       role: {
@@ -117,6 +125,14 @@ const UserModelInit = (sequelize: Sequelize) => { // vuln-code-snippet start wea
       isActive: {
         type: DataTypes.BOOLEAN,
         defaultValue: true
+      },
+      failedLoginAttempts: {
+        type: DataTypes.INTEGER,
+        defaultValue: 0
+      },
+      lockedUntil: {
+        type: DataTypes.DATE,
+        allowNull: true
       }
     },
     {
@@ -125,6 +141,12 @@ const UserModelInit = (sequelize: Sequelize) => { // vuln-code-snippet start wea
       sequelize
     }
   )
+
+  User.addHook('beforeSave', async (user: User) => {
+    if (user.changed('password')) {
+      user.password = security.hash(user.password)
+    }
+  })
 
   User.addHook('afterValidate', async (user: User) => {
     if (

@@ -17,9 +17,17 @@ export function retrieveBasket () {
     const id = req.params.id
     BasketModel.findOne({ where: { id }, include: [{ model: ProductModel, paranoid: false, as: 'Products' }] })
       .then((basket: BasketModel | null) => {
+        const user = security.authenticatedUsers.from(req)
+        if (!basket) {
+          res.status(404).json({ error: 'Basket not found' })
+          return
+        }
+        if (!user || basket.UserId !== user.data.id) {
+          res.status(403).json({ error: 'Access denied' })
+          return
+        }
         /* jshint eqeqeq:false */
         challengeUtils.solveIf(challenges.basketAccessChallenge, () => {
-          const user = security.authenticatedUsers.from(req)
           return user && id && id !== 'undefined' && id !== 'null' && id !== 'NaN' && user.bid && user?.bid != parseInt(id, 10) // eslint-disable-line eqeqeq
         })
         if (((basket?.Products) != null) && basket.Products.length > 0) {

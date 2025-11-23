@@ -41,6 +41,7 @@ export function profileImageFileUpload () {
     const filePath = `frontend/dist/frontend/assets/public/images/uploads/${loggedInUser.data.id}.${uploadedFileType.ext}`
     try {
       await fs.writeFile(filePath, buffer)
+      logger.info(`File upload successful for user ${loggedInUser.data.id}: ${filePath}`)
     } catch (err) {
       logger.warn('Error writing file: ' + (err instanceof Error ? err.message : String(err)))
     }

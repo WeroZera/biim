@@ -13,11 +13,13 @@ import jws from 'jws'
 import sanitizeHtmlLib from 'sanitize-html'
 import sanitizeFilenameLib from 'sanitize-filename'
 import * as utils from './utils'
+import logger from './logger'
 
 /* jslint node: true */
 // eslint-disable-next-line @typescript-eslint/prefer-ts-expect-error
 // @ts-expect-error FIXME no typescript definitions for z85 :(
 import * as z85 from 'z85'
+import bcrypt from 'bcrypt'
 
 export const publicKey = fs ? fs.readFileSync('encryptionkeys/jwt.pub', 'utf8') : 'placeholder-public-key'
 const privateKey = '-----BEGIN RSA PRIVATE KEY-----\r\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpXvJXlxxW8iMz0EaM4BKUqYsIa+ndv3NAn2RxCd5ubVdJJcX43zO6Ko0TFEZx/65gY3BE0O6syCEmUP4qbSd6exou/F+WTISzbQ5FBVPVmhnYhG/kpwt/cIxK5iUn5hm+4tQIDAQABAoGBAI+8xiPoOrA+KMnG/T4jJsG6TsHQcDHvJi7o1IKC/hnIXha0atTX5AUkRRce95qSfvKFweXdJXSQ0JMGJyfuXgU6dI0TcseFRfewXAa/ssxAC+iUVR6KUMh1PE2wXLitfeI6JLvVtrBYswm2I7CtY0q8n5AGimHWVXJPLfGV7m0BAkEA+fqFt2LXbLtyg6wZyxMA/cnmt5Nt3U2dAu77MzFJvibANUNHE4HPLZxjGNXN+a6m0K6TD4kDdh5HfUYLWWRBYQJBANK3carmulBwqzcDBjsJ0YrIONBpCAsXxk8idXb8jL9aNIg15Wumm2enqqObahDHB5jnGOLmbasizvSVqypfM9UCQCQl8xIqy+YgURXzXCN+kwUgHinrutZms87Jyi+D8Br8NY0+Nlf+zHvXAomD2W5CsEK7C+8SLBr3k/TsnRWHJuECQHFE9RA2OP8WoaLPuGCyFXaxzICThSRZYluVnWkZtxsBhW2W8z1b8PvWUE7kMy7TnkzeJS2LSnaNHoyxi7IaPQUCQCwWU4U+v4lD7uYBw00Ga/xt+7+UqFPlPVdz1yyr4q24Zxaw0LgmuEvgU5dycq8N7JxjTubX0MIRR+G9fmDBBl8=\r\n-----END RSA PRIVATE KEY-----'
@@ -40,7 +42,38 @@ interface IAuthenticatedUsers {
   updateFrom: (req: Request, user: ResponseWithUser) => any
 }
 
-export const hash = (data: string) => crypto.createHash('md5').update(data).digest('hex')
+export const hash = (data: string) => bcrypt.hashSync(data, 10)
+export const secureHash = (data: string) => bcrypt.hashSync(data, 10)
+
+export const compareHash = (data: string, hash: string) => bcrypt.compareSync(data, hash)
+
+export const checkPasswordPwned = async (password: string): Promise<boolean> => {
+  const sha1 = crypto.createHash('sha1').update(password).digest('hex').toUpperCase()
+  const prefix = sha1.substring(0, 5)
+  const suffix = sha1.substring(5)
+
+  try {
+    const response = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`)
+    if (!response.ok) {
+      throw new Error('API request failed')
+    }
+
+    const data = await response.text()
+    const lines = data.split('\n')
+
+    for (const line of lines) {
+      const [hashSuffix, count] = line.split(':')
+      if (hashSuffix === suffix) {
+        return parseInt(count) > 0
+      }
+    }
+
+    return false
+  } catch (error) {
+    return false
+  }
+}
+
 export const hmac = (data: string) => crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
 
 export const cutOffPoisonNullByte = (str: string) => {
@@ -51,10 +84,49 @@ export const cutOffPoisonNullByte = (str: string) => {
   return str
 }
 
-export const isAuthorized = () => expressJwt(({ secret: publicKey }) as any)
+export const isAuthorized = () => {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const token = utils.jwtFrom(req)
+    if (token) {
+      const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
+      if (header.alg === 'none') {
+        logger.warn(`Authorization failed for ${req.method} ${req.path}: none algorithm not allowed`)
+        res.status(401).json({ error: 'Unauthorized' })
+        return
+      }
+
+      const fingerprintCookie = req.cookies['__Secure-Fgp']
+      if (fingerprintCookie) {
+        const fingerprintHash = crypto.createHash('sha256').update(fingerprintCookie).digest('hex')
+        const decoded = jwt.decode(token) as any
+        if (decoded?.userFingerprint !== fingerprintHash) {
+          logger.warn(`Authorization failed for ${req.method} ${req.path}: fingerprint mismatch`)
+          res.status(401).json({ error: 'Unauthorized' })
+          return
+        }
+      }
+    }
+    expressJwt({ secret: publicKey, algorithms: ['RS256'] } as any)(req, res, (err) => {
+      if (err) {
+        logger.warn(`Authorization failed for ${req.method} ${req.path}: ${err.message}`)
+        res.status(401).json({ error: 'Unauthorized' })
+        return
+      }
+      next()
+    })
+  }
+}
 export const denyAll = () => expressJwt({ secret: '' + Math.random() } as any)
-export const authorize = (user = {}) => jwt.sign(user, privateKey, { expiresIn: '6h', algorithm: 'RS256' })
-export const verify = (token: string) => token ? (jws.verify as ((token: string, secret: string) => boolean))(token, publicKey) : false
+export const authorize = (user = {}, fingerprintHash?: string) => {
+  const payload = fingerprintHash ? { ...user, userFingerprint: fingerprintHash } : user
+  return jwt.sign(payload, privateKey, { expiresIn: '6h', algorithm: 'RS256' })
+}
+export const verify = (token: string) => {
+  if (!token) return false
+  const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64').toString())
+  if (header.alg === 'none') return false
+  return (jws.verify as ((token: string, secret: string) => boolean))(token, publicKey)
+}
 export const decode = (token: string) => { return jws.decode(token)?.payload }
 
 export const sanitizeHtml = (html: string) => sanitizeHtmlLib(html)
@@ -157,8 +229,10 @@ export const isAccounting = () => {
   return (req: Request, res: Response, next: NextFunction) => {
     const decodedToken = verify(utils.jwtFrom(req)) && decode(utils.jwtFrom(req))
     if (decodedToken?.data?.role === roles.accounting) {
+      logger.info(`Accounting access granted for user ${decodedToken.data.email} on ${req.method} ${req.path}`)
       next()
     } else {
+      logger.warn(`Accounting access denied for ${req.method} ${req.path}: insufficient privileges`)
       res.status(403).json({ error: 'Malicious activity detected' })
     }
   }

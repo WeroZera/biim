@@ -4,6 +4,7 @@
  */
 import { type Request, type Response, type NextFunction } from 'express'
 import config from 'config'
+import crypto from 'crypto'
 
 import * as challengeUtils from '../lib/challengeUtils'
 import { challenges, users } from '../data/datacache'
@@ -13,6 +14,7 @@ import { UserModel } from '../models/user'
 import * as models from '../models/index'
 import { type User } from '../data/types'
 import * as utils from '../lib/utils'
+import logger from '../lib/logger'
 
 // vuln-code-snippet start loginAdminChallenge loginBenderChallenge loginJimChallenge
 export function login () {
@@ -20,8 +22,18 @@ export function login () {
     verifyPostLoginChallenges(user) // vuln-code-snippet hide-line
     BasketModel.findOrCreate({ where: { UserId: user.data.id } })
       .then(([basket]: [BasketModel, boolean]) => {
-        const token = security.authorize(user)
-        user.bid = basket.id // keep track of original basket
+        const fingerprint = crypto.randomBytes(50).toString('hex')
+        const fingerprintHash = crypto.createHash('sha256').update(fingerprint).digest('hex')
+
+        res.cookie('__Secure-Fgp', fingerprint, {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'strict',
+          maxAge: 6 * 60 * 60 * 1000
+        })
+
+        const token = security.authorize(user, fingerprintHash)
+        user.bid = basket.id
         security.authenticatedUsers.put(token, user)
         res.json({ authentication: { token, bid: basket.id, umail: user.data.email } })
       }).catch((error: Error) => {
@@ -31,22 +43,44 @@ export function login () {
 
   return (req: Request, res: Response, next: NextFunction) => {
     verifyPreLoginChallenges(req) // vuln-code-snippet hide-line
-    models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email || ''}' AND password = '${security.hash(req.body.password || '')}' AND deletedAt IS NULL`, { model: UserModel, plain: true }) // vuln-code-snippet vuln-line loginAdminChallenge loginBenderChallenge loginJimChallenge
-      .then((authenticatedUser) => { // vuln-code-snippet neutral-line loginAdminChallenge loginBenderChallenge loginJimChallenge
-        const user = utils.queryResultToJson(authenticatedUser)
-        if (user.data?.id && user.data.totpSecret !== '') {
-          res.status(401).json({
-            status: 'totp_token_required',
-            data: {
-              tmpToken: security.authorize({
-                userId: user.data.id,
-                type: 'password_valid_needs_second_factor_token'
+    UserModel.findOne({ where: { email: req.body.email } })
+      .then((user) => {
+        if (user) {
+          if (user.lockedUntil && new Date() < user.lockedUntil) {
+            logger.warn(`Login attempt for locked account: ${user.email.replace(/(.{2}).*@/, '$1***@')}`)
+            res.status(401).send(res.__('Account is locked due to too many failed login attempts.'))
+            return
+          }
+          if (security.compareHash(req.body.password || '', user.password)) {
+            user.update({ failedLoginAttempts: 0, lockedUntil: undefined })
+            logger.info(`Successful login for user: ${user.email.replace(/(.{2}).*@/, '$1***@')}`)
+            const authenticatedUser = utils.queryResultToJson(user)
+            if (authenticatedUser.data?.id && authenticatedUser.data.totpSecret !== '') {
+              res.status(401).json({
+                status: 'totp_token_required',
+                data: {
+                  tmpToken: security.authorize({
+                    userId: authenticatedUser.data.id,
+                    type: 'password_valid_needs_second_factor_token'
+                  })
+                }
               })
+            } else if (authenticatedUser.data?.id) {
+              // @ts-expect-error FIXME some properties missing in user - vuln-code-snippet hide-line
+              afterLogin(authenticatedUser, res, next)
+            } else {
+              res.status(401).send(res.__('Invalid email or password.'))
             }
-          })
-        } else if (user.data?.id) {
-          // @ts-expect-error FIXME some properties missing in user - vuln-code-snippet hide-line
-          afterLogin(user, res, next)
+          } else {
+            const attempts = user.failedLoginAttempts + 1
+            let lockedUntil = null
+            if (attempts >= 5) {
+              lockedUntil = new Date(Date.now() + 15 * 60 * 1000)
+            }
+            user.update({ failedLoginAttempts: attempts, lockedUntil: lockedUntil || undefined })
+            logger.warn(`Failed login attempt for user: ${user.email.replace(/(.{2}).*@/, '$1***@')}, attempts: ${attempts}`)
+            res.status(401).send(res.__('Invalid email or password.'))
+          }
         } else {
           res.status(401).send(res.__('Invalid email or password.'))
         }

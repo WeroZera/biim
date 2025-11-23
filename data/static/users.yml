@@ -1,6 +1,6 @@
 -
   email: admin
-  password: 'admin123'
+  password: 'SecureAdminPass2023!'
   key: admin
   role: 'admin'
   securityQuestion:
@@ -28,7 +28,7 @@
       expYear: 2086
 -
   email: jim
-  password: 'ncc-1701'
+  password: 'EnterpriseSecure1701!'
   key: jim
   role: 'customer'
   walletBalance: 100
@@ -85,7 +85,7 @@
 -
   email: bjoern.kimminich@gmail.com
   username: bkimminich
-  password: 'bW9jLmxpYW1nQGhjaW5pbW1pay5ucmVvamI='
+  password: 'BjoernGoogleSecure!'
   customDomain: true
   key: bjoernGoogle
   role: 'admin'
@@ -129,7 +129,7 @@
     answer: '5N0wb41L' # http://rickandmorty.wikia.com/wiki/Snuffles
 -
   email: mc.safesearch
-  password: 'Mr. N00dles'
+  password: 'MrSecureNoodles123!'
   key: rapper
   role: 'customer'
   securityQuestion:
@@ -137,7 +137,7 @@
     answer: 'I even shared my pizza bagels with you!'
 -
   email: J12934
-  password: '0Y8rMnww$*9VFYE§59-!Fg1L6t&6lB'
+  password: 'JannikSecurePass123!'
   key: jannik
   role: 'admin'
   securityQuestion:
@@ -163,7 +163,7 @@
     answer: 'Dr. Dr. Dr. Dr. Zoidberg'
 -
   email: bjoern
-  password: 'monkey summer birthday are all bad passwords but work just fine in a long passphrase'
+  password: 'MonkeySummerBirthday!'
   key: bjoern
   profileImage: '12.png'
   role: 'admin'
@@ -183,7 +183,7 @@
     answer: 'Zaya' # https://www.youtube.com/watch?v=Lu0-kDdtVf4
 -
   email: chris.pike
-  password: 'uss enterprise'
+  password: 'USSEnterpriseSecure!'
   key: chris
   role: 'customer'
   deletedFlag: true
@@ -210,7 +210,7 @@
     answer: 'Silence of the Lambs' # https://www.imdb.com/title/tt0102926/
 -
   email: demo
-  password: 'demo'
+  password: 'DemoSecurePass!'
   customDomain: true
   key: test
   role: 'customer'
@@ -246,7 +246,7 @@
 -
   email: stan
   username: SmilinStan
-  password: 'ship coffin krypt cross estate supply insurance asbestos souvenir'
+  password: 'ShipCoffinKryptCross!'
   key: stan
   profileImage: '20.jpg'
   role: 'deluxe'
@@ -256,7 +256,7 @@
 -
   email: ethereum
   username: evmrox
-  password: 'private'
+  password: 'PrivateSecureKey!'
   key: evm
   role: 'deluxe'
   feedback:

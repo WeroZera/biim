@@ -39,10 +39,10 @@ function handleZipFileUpload ({ file }: Request, res: Response, next: NextFuncti
               .pipe(unzipper.Parse())
               .on('entry', function (entry: any) {
                 const fileName = entry.path
-                const absolutePath = path.resolve('uploads/complaints/' + fileName)
+                const absolutePath = path.resolve('private/uploads/complaints/' + fileName)
                 challengeUtils.solveIf(challenges.fileWriteChallenge, () => { return absolutePath === path.resolve('ftp/legal.md') })
-                if (absolutePath.includes(path.resolve('.'))) {
-                  entry.pipe(fs.createWriteStream('uploads/complaints/' + fileName).on('error', function (err) { next(err) }))
+                if (absolutePath.includes(path.resolve('private/uploads/complaints/'))) {
+                  entry.pipe(fs.createWriteStream('private/uploads/complaints/' + fileName).on('error', function (err) { next(err) }))
                 } else {
                   entry.autodrain()
                 }
@@ -65,10 +65,79 @@ function checkUploadSize ({ file }: Request, res: Response, next: NextFunction) 
 }
 
 function checkFileType ({ file }: Request, res: Response, next: NextFunction) {
-  const fileType = file?.originalname.substr(file.originalname.lastIndexOf('.') + 1).toLowerCase()
+  if (!file?.originalname) return next()
+
+  const decodedName = decodeURIComponent(file.originalname)
+
+  const extMatch = decodedName.match(/\.([a-zA-Z0-9]+)$/)
+  if (!extMatch) {
+    return res.status(400).json({ error: 'File must have a valid extension' })
+  }
+
+  const fileType = extMatch[1].toLowerCase()
+
+  const allowedExtensions = ['pdf', 'xml', 'zip', 'yml', 'yaml']
+
+  if (!allowedExtensions.includes(fileType)) {
+    return res.status(400).json({ error: 'File type not allowed' })
+  }
+
   challengeUtils.solveIf(challenges.uploadTypeChallenge, () => {
-    return !(fileType === 'pdf' || fileType === 'xml' || fileType === 'zip' || fileType === 'yml' || fileType === 'yaml')
+    return !allowedExtensions.includes(fileType)
   })
+
+  next()
+}
+
+function checkFileSignature ({ file }: Request, res: Response, next: NextFunction) {
+  if (!file?.buffer) return next()
+
+  const buffer = file.buffer
+  const fileType = file.originalname.substr(file.originalname.lastIndexOf('.') + 1).toLowerCase()
+
+  let isValid = false
+  if (fileType === 'pdf' && buffer.length >= 4 && buffer.slice(0, 4).toString() === '%PDF') {
+    isValid = true
+  } else if (fileType === 'zip' && buffer.length >= 4 && buffer.slice(0, 4).toString() === 'PK\x03\x04') {
+    isValid = true
+  } else if (fileType === 'xml' && buffer.length > 0) {
+    const str = buffer.toString('utf8', 0, 100)
+    if (str.startsWith('<?xml') || str.startsWith('<')) {
+      isValid = true
+    }
+  } else if ((fileType === 'yml' || fileType === 'yaml') && buffer.length > 0) {
+    const str = buffer.toString('utf8', 0, 100)
+    if (str.includes('---') || str.startsWith('{') || str.startsWith('[')) {
+      isValid = true
+    }
+  }
+
+  if (!isValid) {
+    return res.status(400).json({ error: 'File signature does not match the declared file type' })
+  }
+
+  next()
+}
+
+function checkContentType ({ file }: Request, res: Response, next: NextFunction) {
+  if (!file?.mimetype) return next()
+
+  const fileType = file.originalname.substr(file.originalname.lastIndexOf('.') + 1).toLowerCase()
+  const mimeType = file.mimetype.toLowerCase()
+
+  const expectedMimes: { [key: string]: string[] } = {
+    pdf: ['application/pdf'],
+    xml: ['application/xml', 'text/xml'],
+    zip: ['application/zip'],
+    yml: ['application/x-yaml', 'text/yaml', 'text/plain'],
+    yaml: ['application/x-yaml', 'text/yaml', 'text/plain']
+  }
+
+  const allowedMimes = expectedMimes[fileType]
+  if (allowedMimes && !allowedMimes.includes(mimeType)) {
+    console.warn(`Content-Type ${mimeType} does not match expected for ${fileType}`)
+  }
+
   next()
 }
 
@@ -80,7 +149,7 @@ function handleXmlUpload ({ file }: Request, res: Response, next: NextFunction) 
       try {
         const sandbox = { libxml, data }
         vm.createContext(sandbox)
-        const xmlDoc = vm.runInContext('libxml.parseXml(data, { noblanks: true, noent: true, nocdata: true })', sandbox, { timeout: 2000 })
+        const xmlDoc = vm.runInContext('libxml.parseXml(data, { noblanks: true, noent: false, nocdata: true, nonet: true })', sandbox, { timeout: 2000 })
         const xmlString = xmlDoc.toString(false)
         challengeUtils.solveIf(challenges.xxeFileDisclosureChallenge, () => { return (utils.matchesEtcPasswdFile(xmlString) || utils.matchesSystemIniFile(xmlString)) })
         res.status(410)
@@ -141,6 +210,8 @@ export {
   handleZipFileUpload,
   checkUploadSize,
   checkFileType,
+  checkFileSignature,
+  checkContentType,
   handleXmlUpload,
   handleYamlUpload
 }
